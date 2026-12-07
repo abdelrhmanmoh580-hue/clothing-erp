@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>نظام إدارة محل الملابس</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- شاشة الإعداد / الدخول -->
+<div id="auth-screen" class="auth-wrap hidden">
+  <div class="auth-card">
+    <h1 id="auth-title">نظام إدارة محل الملابس</h1>
+    <p id="auth-subtitle" class="muted"></p>
+    <form id="auth-form">
+      <label>اسم المستخدم
+        <input type="text" id="auth-username" required autocomplete="username">
+      </label>
+      <label>كلمة المرور
+        <input type="password" id="auth-password" required autocomplete="current-password">
+      </label>
+      <button type="submit" class="btn primary w100" id="auth-btn">دخول</button>
+      <p id="auth-error" class="error"></p>
+    </form>
+  </div>
+</div>
+
+<!-- التطبيق -->
+<div id="app" class="hidden">
+  <aside class="sidebar">
+    <div class="brand">👕 محل الملابس</div>
+    <div class="userbox">
+      <div id="me-name"></div>
+      <div id="me-role" class="muted small"></div>
+    </div>
+    <nav id="nav">
+      <button data-view="pos" class="nav-btn active">🛒 نقطة البيع</button>
+      <button data-view="inventory" class="nav-btn">📦 المخزون</button>
+      <button data-view="products" class="nav-btn admin-only">👕 المنتجات</button>
+      <button data-view="purchases" class="nav-btn admin-only">🧾 المشتريات</button>
+      <button data-view="suppliers" class="nav-btn admin-only">🚚 الموردون</button>
+      <button data-view="customers" class="nav-btn">👥 العملاء</button>
+      <button data-view="reports" class="nav-btn admin-only">📊 التقارير</button>
+      <button data-view="users" class="nav-btn admin-only">🔐 المستخدمون</button>
+    </nav>
+    <button id="logout-btn" class="btn w100">تسجيل الخروج</button>
+  </aside>
+
+  <main class="main">
+    <!-- نقطة البيع -->
+    <section id="view-pos" class="view">
+      <h2>نقطة البيع</h2>
+      <div class="pos-grid">
+        <div class="card">
+          <input type="text" id="pos-search" placeholder="ابحث بالاسم أو امسح الباركود…" class="big-input">
+          <div id="pos-results" class="results"></div>
+          <div class="divider"></div>
+          <h3>مرتجع</h3>
+          <div class="row">
+            <input type="number" id="return-sale-id" placeholder="رقم الفاتورة" class="grow">
+            <button class="btn" id="return-load">عرض الفاتورة</button>
+          </div>
+          <div id="return-box"></div>
+        </div>
+        <div class="card cart">
+          <h3>السلة</h3>
+          <div id="cart-items"></div>
+          <div class="row">
+            <label class="grow">خصم (ج.م)
+              <input type="number" id="cart-discount" value="0" min="0" step="0.5">
+            </label>
+            <label class="grow">العميل (اختياري)
+              <select id="cart-customer"><option value="">— بدون عميل —</option></select>
+            </label>
+          </div>
+          <div class="row">
+            <label><input type="radio" name="pay" value="cash" checked> نقدي</label>
+            <label><input type="radio" name="pay" value="card"> كارت</label>
+          </div>
+          <div class="total-line">الإجمالي: <span id="cart-total">0</span> ج.م</div>
+          <button class="btn primary w100 big" id="checkout-btn">إتمام البيع</button>
+          <div id="sale-done" class="success"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- المخزون -->
+    <section id="view-inventory" class="view hidden">
+      <h2>المخزون</h2>
+      <div id="low-stock-alert" class="alert hidden"></div>
+      <input type="text" id="inv-search" placeholder="ابحث بالاسم أو الباركود…" class="big-input">
+      <div class="card"><table class="table" id="inv-table"></table></div>
+    </section>
+
+    <!-- المنتجات -->
+    <section id="view-products" class="view hidden">
+      <h2>المنتجات</h2>
+      <div class="card">
+        <h3>إضافة منتج جديد</h3>
+        <div class="row">
+          <input type="text" id="p-name" placeholder="اسم المنتج (مثال: تيشيرت قطن)" class="grow">
+          <input type="text" id="p-category" placeholder="التصنيف (رجالي/حريمي/أطفال)">
+        </div>
+        <table class="table" id="p-variants">
+          <thead><tr><th>المقاس</th><th>اللون</th><th>الباركود</th><th>سعر الشراء</th><th>سعر البيع</th><th>الكمية</th><th>حد التنبيه</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="row">
+          <button class="btn" id="p-add-variant">+ صنف (مقاس/لون)</button>
+          <button class="btn primary" id="p-save">حفظ المنتج</button>
+        </div>
+        <p id="p-error" class="error"></p>
+      </div>
+      <div class="card">
+        <h3>المنتجات الحالية</h3>
+        <div id="products-list"></div>
+      </div>
+    </section>
+
+    <!-- المشتريات -->
+    <section id="view-purchases" class="view hidden">
+      <h2>المشتريات</h2>
+      <div class="card">
+        <h3>فاتورة شراء جديدة</h3>
+        <div class="row">
+          <label class="grow">المورد
+            <select id="pu-supplier"></select>
+          </label>
+        </div>
+        <div class="row">
+          <input type="text" id="pu-search" placeholder="ابحث عن صنف بالاسم أو الباركود…" class="grow">
+        </div>
+        <div id="pu-results" class="results"></div>
+        <div id="pu-items"></div>
+        <div class="total-line">إجمالي الشراء: <span id="pu-total">0</span> ج.م</div>
+        <button class="btn primary" id="pu-save">حفظ فاتورة الشراء (تزويد المخزون)</button>
+        <p id="pu-error" class="error"></p>
+      </div>
+      <div class="card">
+        <h3>آخر فواتير الشراء</h3>
+        <table class="table" id="pu-table"></table>
+      </div>
+    </section>
+
+    <!-- الموردون -->
+    <section id="view-suppliers" class="view hidden">
+      <h2>الموردون</h2>
+      <div class="card">
+        <div class="row">
+          <input type="text" id="s-name" placeholder="اسم المورد" class="grow">
+          <input type="text" id="s-phone" placeholder="رقم الهاتف">
+          <button class="btn primary" id="s-add">إضافة مورد</button>
+        </div>
+        <table class="table" id="s-table"></table>
+      </div>
+    </section>
+
+    <!-- العملاء -->
+    <section id="view-customers" class="view hidden">
+      <h2>العملاء</h2>
+      <div class="card">
+        <div class="row">
+          <input type="text" id="c-name" placeholder="اسم العميل" class="grow">
+          <input type="text" id="c-phone" placeholder="رقم الهاتف">
+          <button class="btn primary" id="c-add">إضافة عميل</button>
+        </div>
+        <table class="table" id="c-table"></table>
+      </div>
+    </section>
+
+    <!-- التقارير -->
+    <section id="view-reports" class="view hidden">
+      <h2>التقارير</h2>
+      <div class="card">
+        <div class="row">
+          <button class="btn period-btn" data-period="day">اليوم</button>
+          <button class="btn period-btn" data-period="month">هذا الشهر</button>
+          <label>من <input type="date" id="rep-from"></label>
+          <label>إلى <input type="date" id="rep-to"></label>
+          <button class="btn primary" id="rep-custom">عرض الفترة</button>
+        </div>
+        <div class="stats" id="rep-stats"></div>
+      </div>
+      <div class="pos-grid">
+        <div class="card"><h3>الأصناف الأكثر مبيعاً</h3><table class="table" id="rep-top"></table></div>
+        <div class="card"><h3>مبيعات كل كاشير</h3><table class="table" id="rep-cashiers"></table></div>
+      </div>
+      <div class="card"><h3>مبيعات آخر 30 يوم</h3><div id="rep-daily" class="bars"></div></div>
+    </section>
+
+    <!-- المستخدمون -->
+    <section id="view-users" class="view hidden">
+      <h2>المستخدمون والصلاحيات</h2>
+      <div class="card">
+        <h3>إضافة حساب كاشير</h3>
+        <div class="row">
+          <input type="text" id="u-name" placeholder="اسم المستخدم" class="grow">
+          <input type="text" id="u-pass" placeholder="كلمة المرور (6 أحرف فأكثر)" class="grow">
+          <button class="btn primary" id="u-add">إضافة كاشير</button>
+        </div>
+        <p id="u-error" class="error"></p>
+        <table class="table" id="u-table"></table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
