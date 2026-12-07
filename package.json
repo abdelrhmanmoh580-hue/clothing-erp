@@ -1,0 +1,20 @@
+{
+  "name": "clothing-erp",
+  "version": "1.0.0",
+  "description": "نظام ERP لمحل ملابس — مخزون بالمقاسات والألوان، نقطة بيع، مشتريات، وتقارير",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.8.1",
+    "cookie-parser": "^1.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  }
+}
