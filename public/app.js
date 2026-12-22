@@ -3,7 +3,9 @@ const $ = s => document.querySelector(s);
 const $$ = s => document.querySelectorAll(s);
 let ME = null;
 let cart = []; // {variant_id, label, price, qty, stock}
-let puCart = []; // بنود فاتورة الشراء {variant_id, label, qty, cost}
+let puCart = [];
+let lastSale = null;
+let SETTINGS = {}; // بنود فاتورة الشراء {variant_id, label, qty, cost}
 
 async function api(url, opts = {}) {
   const res = await fetch(url, {
@@ -132,6 +134,8 @@ $('#checkout-btn').onclick = async () => {
       },
     });
     $('#sale-done').textContent = `تم البيع بنجاح ✔ فاتورة رقم ${r.sale.id} — الإجمالي ${fmt(r.sale.total)} ج.م`;
+    lastSale = r;
+    $('#print-receipt-btn').classList.remove('hidden');
     cart = [];
     $('#cart-discount').value = 0;
     renderCart();
@@ -376,7 +380,7 @@ $('#rep-custom').onclick = () => {
 };
 
 // ---------- المستخدمون ----------
-async function loadUsers() {
+async function loadUsers() { loadSettings();
   const { users } = await api('/api/users');
   $('#u-table').innerHTML = '<thead><tr><th>المستخدم</th><th>الدور</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>' +
     users.map(u => `<tr><td>${u.username}</td><td>${u.role === 'admin' ? 'مدير' : 'كاشير'}</td>
@@ -405,3 +409,41 @@ $('#u-add').onclick = async () => {
 };
 
 init();
+
+// ---------- طباعة الإيصال وإعدادات المحل ----------
+async function loadSettings() {
+  try { SETTINGS = (await api('/api/settings')).settings || {}; } catch (e) {}
+  if ($('#set-name')) {
+    $('#set-name').value = SETTINGS.shop_name || '';
+    $('#set-phone').value = SETTINGS.shop_phone || '';
+    $('#set-address').value = SETTINGS.shop_address || '';
+  }
+}
+const setSaveBtn = document.getElementById('set-save');
+if (setSaveBtn) setSaveBtn.onclick = async () => {
+  const r = await api('/api/settings', { method: 'PUT', body: {
+    shop_name: $('#set-name').value, shop_phone: $('#set-phone').value, shop_address: $('#set-address').value } });
+  SETTINGS = r.settings;
+  $('#set-msg').textContent = 'تم الحفظ ✔';
+};
+$('#print-receipt-btn').onclick = async () => {
+  if (!lastSale) return;
+  await loadSettings();
+  const { sale, items } = lastSale;
+  const rows = items.map(i => `<tr><td>${i.product_name} ${i.size}/${i.color}</td><td>${i.qty}</td><td>${fmt(i.price)}</td><td>${fmt(i.price * i.qty)}</td></tr>`).join('');
+  $('#receipt').innerHTML = `
+    <div class="center"><b>${SETTINGS.shop_name || 'محل الملابس'}</b></div>
+    ${SETTINGS.shop_address ? `<div class="center">${SETTINGS.shop_address}</div>` : ''}
+    ${SETTINGS.shop_phone ? `<div class="center">${SETTINGS.shop_phone}</div>` : ''}
+    <div class="line"></div>
+    <div>فاتورة رقم: ${sale.id}</div>
+    <div>التاريخ: ${new Date().toLocaleString('ar-EG')}</div>
+    <div>الدفع: ${sale.payment_method === 'card' ? 'كارت' : 'نقدي'}</div>
+    <div class="line"></div>
+    <table><tr><th>الصنف</th><th>كمية</th><th>سعر</th><th>إجمالي</th></tr>${rows}</table>
+    <div class="line"></div>
+    ${sale.discount ? `<div>خصم: ${fmt(sale.discount)} ج.م</div>` : ''}
+    <div><b>الإجمالي: ${fmt(sale.total)} ج.م</b></div>
+    <div class="center">شكراً لزيارتكم</div>`;
+  window.print();
+};

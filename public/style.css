@@ -71,3 +71,14 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .bar:hover::after { content: attr(data-tip); position: absolute; bottom: 100%; right: 50%; transform: translateX(50%); background: #16324f; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
 .product-block { border: 1px solid #e3e8ec; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
 .product-block h4 { margin: 0 0 6px; }
+
+.receipt { display: none; }
+@media print {
+  body * { visibility: hidden; }
+  #receipt, #receipt * { visibility: visible; }
+  #receipt { display: block; position: absolute; top: 0; right: 0; width: 72mm; font-family: monospace; font-size: 12px; color: #000; }
+  #receipt table { width: 100%; border-collapse: collapse; }
+  #receipt td, #receipt th { padding: 2px 0; text-align: right; }
+  #receipt .center { text-align: center; }
+  #receipt .line { border-top: 1px dashed #000; margin: 6px 0; }
+}

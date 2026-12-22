@@ -81,6 +81,7 @@
           <div class="total-line">الإجمالي: <span id="cart-total">0</span> ج.م</div>
           <button class="btn primary w100 big" id="checkout-btn">إتمام البيع</button>
           <div id="sale-done" class="success"></div>
+          <button class="btn w100 hidden" id="print-receipt-btn">🖨 طباعة الإيصال</button>
         </div>
       </div>
     </section>
@@ -202,10 +203,22 @@
         <p id="u-error" class="error"></p>
         <table class="table" id="u-table"></table>
       </div>
+      <div class="card">
+        <h3>بيانات المحل (تظهر على الإيصال)</h3>
+        <div class="row">
+          <input type="text" id="set-name" placeholder="اسم المحل" class="grow">
+          <input type="text" id="set-phone" placeholder="رقم الهاتف">
+          <input type="text" id="set-address" placeholder="العنوان" class="grow">
+          <button class="btn primary" id="set-save">حفظ</button>
+        </div>
+        <p id="set-msg" class="success"></p>
+        <a class="btn" href="/api/backup" download>⬇ تنزيل نسخة احتياطية من قاعدة البيانات</a>
+      </div>
     </section>
   </main>
 </div>
 
+<div id="receipt" class="receipt"></div>
 <script src="app.js"></script>
 </body>
 </html>
