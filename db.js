@@ -13,16 +13,24 @@ try {
   db = new BetterSQLite3(dbPath);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  db.pragma('synchronous = NORMAL');
+  db.pragma('busy_timeout = 5000');
+  db.pragma('cache_size = -16000');
+  db.pragma('temp_store = MEMORY');
 } catch (e) {
   const { DatabaseSync } = require('node:sqlite');
   db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
+  db.exec('PRAGMA synchronous = NORMAL');
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA cache_size = -16000');
+  db.exec('PRAGMA temp_store = MEMORY');
 }
 
 // تنفيذ مجموعة عمليات داخل معاملة واحدة (BEGIN/COMMIT/ROLLBACK)
 function tx(fn) {
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();
     db.exec('COMMIT');
@@ -128,6 +136,18 @@ CREATE TABLE IF NOT EXISTS purchase_items (
   qty INTEGER NOT NULL,
   cost REAL NOT NULL
 );
+`);
+
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_variants_product ON variants(product_id);
+CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id);
+CREATE INDEX IF NOT EXISTS idx_sale_items_variant ON sale_items(variant_id);
+CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
+CREATE INDEX IF NOT EXISTS idx_sales_user ON sales(user_id);
+CREATE INDEX IF NOT EXISTS idx_returns_sale ON returns(sale_id);
+CREATE INDEX IF NOT EXISTS idx_return_items_sale_item ON return_items(sale_item_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_items_variant ON purchase_items(variant_id);
+CREATE INDEX IF NOT EXISTS idx_purchases_supplier ON purchases(supplier_id);
 `);
 
 module.exports = { db, tx, dbPath };

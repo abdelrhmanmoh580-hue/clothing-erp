@@ -9,7 +9,17 @@ const { db, tx } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const fs = require('fs');
+function loadJwtSecret() {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  const secretPath = path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), '.jwt-secret');
+  try { return fs.readFileSync(secretPath, 'utf8').trim(); } catch (e) {}
+  const secret = crypto.randomBytes(32).toString('hex');
+  try { fs.mkdirSync(path.dirname(secretPath), { recursive: true }); fs.writeFileSync(secretPath, secret, { mode: 0o600 }); } catch (e) {}
+  return secret;
+}
+const JWT_SECRET = loadJwtSecret();
+app.set('trust proxy', 1);
 
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
@@ -28,7 +38,7 @@ function setAuthCookie(res, user) {
   res.cookie('token', signToken(user), {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env.NODE_ENV === 'production' || !!process.env.RAILWAY_ENVIRONMENT,
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
@@ -100,12 +110,21 @@ app.post('/api/setup', (req, res) => {
   res.json({ user });
 });
 
+const loginAttempts = new Map();
 app.post('/api/login', (req, res) => {
+  const key = (req.ip || '') + '|' + ((req.body && req.body.username) || '');
+  const now = Date.now();
+  const rec = loginAttempts.get(key) || { count: 0, until: 0 };
+  if (rec.until > now) return res.status(429).json({ error: 'محاولات كثيرة، انتظر 5 دقائق ثم حاول من جديد' });
   const { username, password } = req.body || {};
   const user = db.prepare('SELECT * FROM users WHERE username = ?').get((username || '').trim());
   if (!user || !bcrypt.compareSync(password || '', user.password_hash)) {
+    rec.count += 1;
+    if (rec.count >= 8) { rec.until = now + 5 * 60 * 1000; rec.count = 0; }
+    loginAttempts.set(key, rec);
     return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
   }
+  loginAttempts.delete(key);
   if (!user.active) return res.status(403).json({ error: 'هذا الحساب معطّل، راجع المدير' });
   setAuthCookie(res, user);
   res.json({ user: { id: user.id, username: user.username, role: user.role } });
@@ -237,6 +256,9 @@ app.patch('/api/variants/:id', auth, adminOnly, (req, res) => {
   const v = db.prepare('SELECT * FROM variants WHERE id = ?').get(req.params.id);
   if (!v) return res.status(404).json({ error: 'الصنف غير موجود' });
   const b = req.body || {};
+  for (const k of ['purchase_price','sale_price','quantity','low_stock_threshold']) {
+    if (b[k] !== undefined && Number(b[k]) < 0) return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة' });
+  }
   db.prepare(`UPDATE variants SET size = ?, color = ?, purchase_price = ?, sale_price = ?,
     quantity = ?, low_stock_threshold = ? WHERE id = ?`)
     .run(
@@ -252,11 +274,17 @@ app.patch('/api/variants/:id', auth, adminOnly, (req, res) => {
 });
 
 app.delete('/api/variants/:id', auth, adminOnly, (req, res) => {
+  const used = db.prepare('SELECT COUNT(*) AS c FROM sale_items WHERE variant_id = ?').get(req.params.id).c;
+  if (used > 0) return res.status(400).json({ error: 'لا يمكن حذف صنف له مبيعات سابقة، صفّر كميته بدلاً من الحذف' });
+  db.prepare('DELETE FROM purchase_items WHERE variant_id = ?').run(req.params.id);
   db.prepare('DELETE FROM variants WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
 app.delete('/api/products/:id', auth, adminOnly, (req, res) => {
+  const used = db.prepare(`SELECT COUNT(*) AS c FROM sale_items si JOIN variants v ON v.id = si.variant_id WHERE v.product_id = ?`).get(req.params.id).c;
+  if (used > 0) return res.status(400).json({ error: 'لا يمكن حذف منتج له مبيعات سابقة' });
+  db.prepare('DELETE FROM purchase_items WHERE variant_id IN (SELECT id FROM variants WHERE product_id = ?)').run(req.params.id);
   db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
@@ -275,6 +303,8 @@ app.post('/api/suppliers', auth, adminOnly, (req, res) => {
 });
 
 app.delete('/api/suppliers/:id', auth, adminOnly, (req, res) => {
+  const used = db.prepare('SELECT COUNT(*) AS c FROM purchases WHERE supplier_id = ?').get(req.params.id).c;
+  if (used > 0) return res.status(400).json({ error: 'لا يمكن حذف مورد له فواتير شراء' });
   db.prepare('DELETE FROM suppliers WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
@@ -307,12 +337,20 @@ app.post('/api/sales', auth, (req, res) => {
     const saleId = tx(() => {
       let subtotal = 0;
       const prepared = [];
+      const ids = [...new Set(items.map(it => Number(it.variant_id)))];
+      const placeholders = ids.map(() => '?').join(',');
+      const variantMap = new Map(
+        db.prepare(`SELECT * FROM variants WHERE id IN (${placeholders})`).all(...ids).map(v => [v.id, v])
+      );
+      const reserved = new Map();
       for (const it of items) {
-        const v = db.prepare('SELECT * FROM variants WHERE id = ?').get(it.variant_id);
+        const v = variantMap.get(Number(it.variant_id));
         if (!v) throw new Error('صنف غير موجود');
         const qty = parseInt(it.qty) || 0;
         if (qty <= 0) throw new Error('كمية غير صحيحة');
-        if (v.quantity < qty) throw new Error(`المخزون لا يكفي: ${v.sku} المتاح ${v.quantity}`);
+        const alreadyReserved = reserved.get(v.id) || 0;
+        if (v.quantity - alreadyReserved < qty) throw new Error(`المخزون لا يكفي: ${v.sku} المتاح ${v.quantity - alreadyReserved}`);
+        reserved.set(v.id, alreadyReserved + qty);
         subtotal += v.sale_price * qty;
         prepared.push({ v, qty });
       }
@@ -335,7 +373,8 @@ app.post('/api/sales', auth, (req, res) => {
     const saleItems = db.prepare(`SELECT si.*, v.sku, v.size, v.color, p.name AS product_name
       FROM sale_items si JOIN variants v ON v.id = si.variant_id JOIN products p ON p.id = v.product_id
       WHERE si.sale_id = ?`).all(saleId);
-    res.json({ sale, items: saleItems });
+    const safeItems = req.user.role === 'admin' ? saleItems : saleItems.map(({ purchase_price, ...rest }) => rest);
+    res.json({ sale, items: safeItems });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -355,7 +394,11 @@ app.get('/api/sales/:id', auth, (req, res) => {
     JOIN returns r ON r.id = ri.return_id WHERE r.sale_id = ? GROUP BY ri.sale_item_id`).all(sale.id);
   const returnedMap = {};
   for (const r of returned) returnedMap[r.sale_item_id] = r.q;
-  res.json({ sale, items: items.map(i => ({ ...i, returned_qty: returnedMap[i.id] || 0 })) });
+  const safe = items.map(i => {
+    const { purchase_price, ...rest } = i;
+    return { ...(req.user.role === 'admin' ? i : rest), returned_qty: returnedMap[i.id] || 0 };
+  });
+  res.json({ sale, items: safe });
 });
 
 app.post('/api/returns', auth, (req, res) => {
@@ -433,12 +476,72 @@ app.post('/api/purchases', auth, adminOnly, (req, res) => {
 });
 
 // ---------- التقارير (مدير فقط) ----------
+// created_at محفوظ بتوقيت UTC (datetime('now'))، لكن يوم المحل هو يوم القاهرة.
+// بنحوّل حدود اليوم/الشهر بتوقيت Africa/Cairo (شامل التوقيت الصيفي) لمدى UTC،
+// عشان بيعة الساعة 1 الفجر في مصر ما تتحسبش على اليوم اللي قبله.
+const SHOP_TZ = 'Africa/Cairo';
+const cairoFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: SHOP_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+function cairoParts(date) {
+  const p = {};
+  for (const part of cairoFmt.formatToParts(date)) p[part.type] = Number(part.value);
+  return p;
+}
+function cairoOffsetMs(date) {
+  const p = cairoParts(date);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return asUtc - Math.floor(date.getTime() / 1000) * 1000;
+}
+// لحظة منتصف الليل بتوقيت القاهرة في تاريخ معين، كـ UTC
+function cairoMidnightUtcMs(year, month, day) {
+  const guess = Date.UTC(year, month - 1, day);
+  let start = guess - cairoOffsetMs(new Date(guess));
+  const refined = guess - cairoOffsetMs(new Date(start));
+  if (refined !== start) start = refined;
+  return start;
+}
+function sqliteUtc(ms) {
+  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+}
+function cairoDateString(date) {
+  const p = cairoParts(date);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+}
 function rangeFilter(query) {
   const { from, to, period } = query;
-  if (from && to) return { sql: 'date(s.created_at) BETWEEN date(?) AND date(?)', params: [from, to] };
-  if (period === 'month') return { sql: "strftime('%Y-%m', s.created_at) = strftime('%Y-%m', 'now')", params: [] };
-  if (period === 'day' || !period) return { sql: "date(s.created_at) = date('now')", params: [] };
-  return { sql: '1=1', params: [] };
+  const dayMs = 24 * 60 * 60 * 1000;
+  const parseDay = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    return m ? { y: +m[1], mo: +m[2], d: +m[3] } : null;
+  };
+  let startMs = null;
+  let endMs = null;
+  if (from && to && parseDay(from) && parseDay(to)) {
+    const f = parseDay(from);
+    const t = parseDay(to);
+    startMs = cairoMidnightUtcMs(f.y, f.mo, f.d);
+    const afterTo = new Date(Date.UTC(t.y, t.mo - 1, t.d) + dayMs);
+    endMs = cairoMidnightUtcMs(afterTo.getUTCFullYear(), afterTo.getUTCMonth() + 1, afterTo.getUTCDate());
+  } else if (period === 'month') {
+    const now = cairoParts(new Date());
+    startMs = cairoMidnightUtcMs(now.year, now.month, 1);
+    const next = now.month === 12 ? { y: now.year + 1, mo: 1 } : { y: now.year, mo: now.month + 1 };
+    endMs = cairoMidnightUtcMs(next.y, next.mo, 1);
+  } else if (period === 'day' || !period) {
+    const now = cairoParts(new Date());
+    startMs = cairoMidnightUtcMs(now.year, now.month, now.day);
+    const after = new Date(Date.UTC(now.year, now.month - 1, now.day) + dayMs);
+    endMs = cairoMidnightUtcMs(after.getUTCFullYear(), after.getUTCMonth() + 1, after.getUTCDate());
+  } else {
+    return { sql: '1=1', params: [] };
+  }
+  return {
+    sql: 's.created_at >= ? AND s.created_at < ?',
+    params: [sqliteUtc(startMs), sqliteUtc(endMs)],
+  };
 }
 
 app.get('/api/reports/summary', auth, adminOnly, (req, res) => {
@@ -497,12 +600,50 @@ app.get('/api/reports/by-cashier', auth, adminOnly, (req, res) => {
 });
 
 app.get('/api/reports/daily', auth, adminOnly, (req, res) => {
-  const rows = db.prepare(`
-    SELECT date(created_at) AS day, COUNT(*) AS invoices, COALESCE(SUM(total),0) AS revenue
-    FROM sales WHERE date(created_at) >= date('now','-29 days')
-    GROUP BY day ORDER BY day`).all();
-  res.json({ rows });
+  // آخر 30 يوم بتوقيت القاهرة، والتجميع بيوم القاهرة مش يوم UTC
+  const now = cairoParts(new Date());
+  const dayMs = 24 * 60 * 60 * 1000;
+  const firstDay = new Date(Date.UTC(now.year, now.month - 1, now.day) - 29 * dayMs);
+  const startMs = cairoMidnightUtcMs(
+    firstDay.getUTCFullYear(), firstDay.getUTCMonth() + 1, firstDay.getUTCDate());
+  const sales = db.prepare(
+    'SELECT created_at, total FROM sales WHERE created_at >= ? ORDER BY created_at'
+  ).all(sqliteUtc(startMs));
+  const byDay = new Map();
+  for (const s of sales) {
+    const day = cairoDateString(new Date(String(s.created_at).replace(' ', 'T') + 'Z'));
+    const row = byDay.get(day) || { day, invoices: 0, revenue: 0 };
+    row.invoices += 1;
+    row.revenue += Number(s.total) || 0;
+    byDay.set(day, row);
+  }
+  res.json({ rows: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)) });
 });
+
+// ---------- إعدادات المحل والنسخ الاحتياطي ----------
+db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT DEFAULT '')`);
+function getSettings() {
+  const rows = db.prepare('SELECT key, value FROM settings').all();
+  const out = { shop_name: 'محل الملابس', shop_phone: '', shop_address: '' };
+  for (const r of rows) out[r.key] = r.value;
+  return out;
+}
+app.get('/api/settings', auth, (req, res) => res.json({ settings: getSettings() }));
+app.put('/api/settings', auth, adminOnly, (req, res) => {
+  const b = req.body || {};
+  const up = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  for (const k of ['shop_name','shop_phone','shop_address']) {
+    if (b[k] !== undefined) up.run(k, String(b[k]).slice(0, 120));
+  }
+  res.json({ settings: getSettings() });
+});
+app.get('/api/backup', auth, adminOnly, (req, res) => {
+  const { dbPath } = require('./db');
+  try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (e) {}
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.download(dbPath, `erp-backup-${stamp}.db`);
+});
+app.get('/api/health', (req, res) => res.json({ ok: true }));
 
 app.listen(PORT, () => {
   console.log(`Clothing ERP يعمل على المنفذ ${PORT}`);
