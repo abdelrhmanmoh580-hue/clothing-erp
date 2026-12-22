@@ -56,7 +56,7 @@ function showApp() {
   $('#me-name').textContent = ME.username;
   $('#me-role').textContent = ME.role === 'admin' ? 'مدير النظام (أدمن)' : 'كاشير';
   if (ME.role !== 'admin') $$('.admin-only').forEach(el => el.classList.add('hidden'));
-  switchView('pos');
+  switchView('dashboard');
   loadCustomersSelect();
 }
 
@@ -67,7 +67,7 @@ function switchView(name) {
   $$('.view').forEach(v => v.classList.add('hidden'));
   $('#view-' + name).classList.remove('hidden');
   $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-  ({ pos: loadPOS, inventory: loadInventory, products: loadProductsAdmin,
+  ({ dashboard: loadDashboard, pos: loadPOS, inventory: loadInventory, products: loadProductsAdmin,
      purchases: loadPurchases, suppliers: loadSuppliers, customers: loadCustomers,
      reports: loadReports, users: loadUsers })[name]?.();
 }
@@ -447,3 +447,66 @@ $('#print-receipt-btn').onclick = async () => {
     <div class="center">شكراً لزيارتكم</div>`;
   window.print();
 };
+
+// ---------- لوحة المتابعة والتفاعل ----------
+function toast(msg, ok = true) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (ok ? '' : ' err');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('show'), 3200);
+}
+function animateNum(el, target, suffix = '') {
+  const t0 = performance.now(), dur = 700;
+  function step(now) {
+    const p = Math.min(1, (now - t0) / dur);
+    el.textContent = fmt(target * (1 - Math.pow(1 - p, 3))) + suffix;
+    if (p < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+async function loadDashboard() {
+  await loadSettings();
+  $('#dash-title').textContent = `أهلاً بك في ${SETTINGS.shop_name || 'محلك'} 👋`;
+  const kpis = [];
+  if (ME.role === 'admin') {
+    try {
+      const s = await api('/api/reports/summary?period=day');
+      const m = await api('/api/reports/summary?period=month');
+      kpis.push(['💰 مبيعات اليوم', s.revenue, ' ج.م'], ['🧾 فواتير اليوم', s.invoices, ''],
+        ['📈 ربح اليوم', s.profit, ' ج.م'], ['🗓 مبيعات الشهر', m.revenue, ' ج.م']);
+      const daily = (await api('/api/reports/daily')).rows.slice(-14);
+      const max = Math.max(1, ...daily.map(r => r.revenue));
+      $('#dash-chart').innerHTML = daily.length
+        ? daily.map(r => `<div class="bar" style="height:${Math.max(4, r.revenue / max * 100)}%" data-tip="${r.day}: ${fmt(r.revenue)} ج.م"></div>`).join('')
+        : '<p class="muted">لا مبيعات بعد — أول بيعة هتظهر هنا</p>';
+    } catch (e) {}
+  } else {
+    $('#dash-chart').innerHTML = '<p class="muted">يوم بيع سعيد! ابدأ من نقطة البيع 🛒</p>';
+  }
+  try {
+    const low = (await api('/api/inventory/low-stock')).variants;
+    kpis.push(['⚠️ أصناف قربت تخلص', low.length, '']);
+    $('#dash-low').innerHTML = low.length
+      ? low.slice(0, 6).map(v => `<div class="cart-line"><span>${v.product_name} (${v.size}/${v.color})</span><span class="badge">باقي ${v.quantity}</span></div>`).join('')
+      : '<p class="muted">المخزون تمام، مفيش نواقص ✔</p>';
+  } catch (e) {}
+  $('#dash-kpis').innerHTML = kpis.map(([lbl], i) =>
+    `<div class="kpi" style="animation-delay:${i * 70}ms"><div class="num" id="kpi-${i}">0</div><div class="lbl">${lbl}</div></div>`).join('');
+  kpis.forEach(([, val, suf], i) => animateNum(document.getElementById('kpi-' + i), val, suf));
+  $$('#view-dashboard [data-goto]').forEach(b => b.onclick = () => switchView(b.dataset.goto));
+  if (ME.role !== 'admin') $$('#view-dashboard .admin-only').forEach(el => el.classList.add('hidden'));
+}
+// وضع ليلي محفوظ
+if (localStorage.getItem('erp-theme') === 'dark') document.body.classList.add('dark');
+const themeBtn = document.getElementById('theme-btn');
+function syncThemeBtn() { if (themeBtn) themeBtn.textContent = document.body.classList.contains('dark') ? '☀️ الوضع النهاري' : '🌙 الوضع الليلي'; }
+syncThemeBtn();
+if (themeBtn) themeBtn.onclick = () => {
+  document.body.classList.toggle('dark');
+  localStorage.setItem('erp-theme', document.body.classList.contains('dark') ? 'dark' : 'light');
+  syncThemeBtn();
+};
+// تنبيهات لطيفة بدل alert في البيع
+const _alert = window.alert;
+window.alert = (msg) => toast(String(msg), !/خطأ|لا يكفي|فارغة|غير/.test(String(msg)));

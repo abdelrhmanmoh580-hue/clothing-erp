@@ -35,7 +35,8 @@
       <div id="me-role" class="muted small"></div>
     </div>
     <nav id="nav">
-      <button data-view="pos" class="nav-btn active">🛒 نقطة البيع</button>
+      <button data-view="dashboard" class="nav-btn active">🏠 الرئيسية</button>
+      <button data-view="pos" class="nav-btn">🛒 نقطة البيع</button>
       <button data-view="inventory" class="nav-btn">📦 المخزون</button>
       <button data-view="products" class="nav-btn admin-only">👕 المنتجات</button>
       <button data-view="purchases" class="nav-btn admin-only">🧾 المشتريات</button>
@@ -44,10 +45,29 @@
       <button data-view="reports" class="nav-btn admin-only">📊 التقارير</button>
       <button data-view="users" class="nav-btn admin-only">🔐 المستخدمون</button>
     </nav>
+    <button id="theme-btn" class="btn w100">🌙 الوضع الليلي</button>
     <button id="logout-btn" class="btn w100">تسجيل الخروج</button>
   </aside>
 
   <main class="main">
+    <!-- لوحة المتابعة -->
+    <section id="view-dashboard" class="view">
+      <h2 id="dash-title">أهلاً بك 👋</h2>
+      <div class="kpis" id="dash-kpis"></div>
+      <div class="pos-grid">
+        <div class="card"><h3>📈 مبيعات آخر 14 يوم</h3><div id="dash-chart" class="bars big-bars"></div></div>
+        <div class="card"><h3>⚠️ أصناف قربت تخلص</h3><div id="dash-low"></div>
+          <h3 style="margin-top:18px">⚡ إجراءات سريعة</h3>
+          <div class="quick">
+            <button class="btn primary" data-goto="pos">🛒 بيع جديد</button>
+            <button class="btn" data-goto="inventory">📦 المخزون</button>
+            <button class="btn admin-only" data-goto="reports">📊 التقارير</button>
+            <button class="btn admin-only" data-goto="products">👕 إضافة منتج</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- نقطة البيع -->
     <section id="view-pos" class="view">
       <h2>نقطة البيع</h2>
@@ -218,6 +238,7 @@
   </main>
 </div>
 
+<div id="toast" class="toast hidden"></div>
 <div id="receipt" class="receipt"></div>
 <script src="app.js"></script>
 </body>
